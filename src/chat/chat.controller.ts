@@ -459,22 +459,23 @@ this.nsp.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
     const peerId = Number(payload?.peerId);
     const messageId = Number(payload?.messageId);
 
-    if (!peerId || !messageId) return;
+    if (!Number.isSafeInteger(peerId) || peerId <= 0) return;
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return;
 
     const { rows } = await this.db.query<{ id: number }>(
       `UPDATE chat_messages
        SET is_read = 1, is_delivered = 1, updated_at = NOW()
        WHERE sender_id = $1
          AND receiver_id = $2
+         AND id <= $3
          AND is_read = 0
          AND is_deleted = 0
        RETURNING id`,
-      [peerId, reader.id]
+      [peerId, reader.id, messageId]
     );
 
     await this.redis.hdel(unreadKey(reader.id), String(peerId)).catch(() => {});
 
-    // Send Seen receipt for every message updated
     for (const row of rows) {
       this.nsp.to(userRoom(peerId)).emit("chat:receipt", {
         message_id: row.id,
