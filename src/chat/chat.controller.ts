@@ -91,28 +91,51 @@ const rlKey       = keys.rateLimit;
 class PresenceCounter {
   private counts = new Map<number, number>();
 
-  // ✅ FIX: Redis ki jagah RedisClient use kiya
   async add(userId: number, redis: RedisClient): Promise<boolean> {
     const prev = this.counts.get(userId) ?? 0;
     this.counts.set(userId, prev + 1);
+
     if (prev === 0) {
       await this.refreshTTL(userId, redis);
       return true;
     }
+
     return false;
   }
 
   async remove(userId: number, redis: RedisClient): Promise<boolean> {
     const prev = this.counts.get(userId) ?? 0;
     if (prev <= 0) return false;
+
     const next = prev - 1;
+
     if (next === 0) {
       this.counts.delete(userId);
+
+      const lastSeenKey = `${presenceKey(userId)}:last_seen`;
+
+      await redis.set(
+        lastSeenKey,
+        new Date().toISOString(),
+        "EX",
+        30 * 24 * 60 * 60
+      ).catch(() => {});
+
       await redis.del(presenceKey(userId)).catch(() => {});
       return true;
     }
+
     this.counts.set(userId, next);
     return false;
+  }
+
+  async getLastSeen(
+    userId: number,
+    redis: RedisClient
+  ): Promise<string | null> {
+    return redis
+      .get(`${presenceKey(userId)}:last_seen`)
+      .catch(() => null);
   }
 
   async heartbeat(userId: number, redis: RedisClient): Promise<void> {
@@ -129,6 +152,8 @@ class PresenceCounter {
     return (this.counts.get(userId) ?? 0) > 0;
   }
 }
+
+
 
 // =========================================================
 // Chat Controller
