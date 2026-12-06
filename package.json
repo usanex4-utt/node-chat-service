@@ -1,3 +1,4 @@
+
 {
   "name": "usanex-node-chat-service",
   "version": "1.0.0",
@@ -5,8 +6,6 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "dev:clean": "powershell -Command \"$p = (netstat -ano | findstr :8080 | Select-Object -First 1) -split '\\s+' | Select-Object -Last 1; if ($p) { taskkill /PID $p /F }; npm run dev\"",
-    "dev:clean:8081": "powershell -Command \"$p = (netstat -ano | findstr :8081 | Select-Object -First 1) -split '\\s+' | Select-Object -Last 1; if ($p) { taskkill /PID $p /F }; npm run dev\"",
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
@@ -23,9 +22,9 @@
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
-    "@types/express": "^4.17.21",
-    "@types/node": "^20.14.0",
-    "@types/pg": "^8.11.6",
+    "@types/express": "^4.17.25",
+    "@types/node": "^20.19.43",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.16.0",
     "typescript": "^5.5.0"
   }
