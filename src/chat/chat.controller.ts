@@ -51,6 +51,10 @@ interface ChatReadPayload {
   peerId: number;
   messageId: number | string;
 }
+interface ChatDeliveredPayload {
+  peerId: number;
+  messageId: number | string;
+}
 
 interface ChatTypingPayload {
   peerId: number;
@@ -265,6 +269,11 @@ export class ChatController {
             });
             ack?.({ error: "server_error" });
           });
+      });
+      socket.on("chat:delivered", (payload: ChatDeliveredPayload) => {
+        this._handleDelivered(socket, user, payload).catch((err) =>
+          console.error("[chat] delivered error:", err)
+        );
       });
 
       socket.on("chat:read", (payload: ChatReadPayload) => {
