@@ -589,6 +589,41 @@ private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadP
   }
   }
 
+  
+  private async _broadcastPresence(
+    userId: number,
+    online: boolean,
+    lastSeen: string | null
+  ) {
+    try {
+      const { rows } = await this.db.query(
+        `SELECT DISTINCT
+           CASE
+             WHEN user_one_id = $1 THEN user_two_id
+             ELSE user_one_id
+           END AS peer_id
+         FROM user_connections
+         WHERE status IN ('connected', 'accepted')
+           AND (user_one_id = $1 OR user_two_id = $1)`,
+        [userId]
+      );
+
+      for (const row of rows) {
+        const peerId = Number(row.peer_id);
+        if (!peerId) continue;
+
+        this.nsp.to(userRoom(peerId)).emit("chat:presence", {
+          userId,
+          online,
+          lastSeen: online ? null : lastSeen,
+        });
+      }
+    } catch (err) {
+      console.error("[chat] presence broadcast error:", err);
+    }
+  }
+  
+
   private async _handleHistory(socket: Socket, user: AuthedUser, payload: ChatHistoryPayload) {
     const peerId = Number(payload?.peerId);
     if (!peerId) return;
