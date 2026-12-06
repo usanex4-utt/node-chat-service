@@ -164,6 +164,7 @@ export class ChatController {
   private db: Pool;
   private redis: RedisClient; // ✅ FIX
   private presence = new PresenceCounter();
+  private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(opts: { io: Server; db: Pool; redis: RedisClient }) { // ✅ FIX
     this.db = opts.db;
@@ -526,10 +527,41 @@ private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadP
   
   
 
-  private async _handleTyping(_socket: Socket, sender: AuthedUser, payload: ChatTypingPayload) {
-    const peerId = Number(payload?.peerId);
-    if (!peerId) return;
-    this.nsp.to(userRoom(peerId)).emit("chat:typing", { userId: sender.id, isTyping: !!payload.isTyping });
+  private async _handleTyping(
+  _socket: Socket,
+  sender: AuthedUser,
+  payload: ChatTypingPayload
+) {
+  const peerId = Number(payload?.peerId);
+  if (!peerId || peerId === sender.id) return;
+
+  const key = `${sender.id}:${peerId}`;
+  const isTyping = !!payload.isTyping;
+
+  const existingTimer = this.typingTimers.get(key);
+
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    this.typingTimers.delete(key);
+  }
+
+  this.nsp.to(userRoom(peerId)).emit("chat:typing", {
+    userId: sender.id,
+    isTyping,
+  });
+
+  if (isTyping) {
+    const timer = setTimeout(() => {
+      this.typingTimers.delete(key);
+
+      this.nsp.to(userRoom(peerId)).emit("chat:typing", {
+        userId: sender.id,
+        isTyping: false,
+      });
+    }, 5000);
+
+    this.typingTimers.set(key, timer);
+  }
   }
 
   private async _handleHistory(socket: Socket, user: AuthedUser, payload: ChatHistoryPayload) {
