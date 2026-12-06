@@ -385,8 +385,8 @@ export class ChatController {
         IDEM_RESULT_TTL
       ).catch(() => {});
 
-      this.nsp.to(userRoom(receiverId)).emit("chat:message", { message: wireMessage });
-      socket.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
+this.nsp.to(userRoom(receiverId)).emit("chat:message", { message: wireMessage });
+this.nsp.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
 
       socket.emit("chat:ack", {
         client_message_id: clientMessageId,
