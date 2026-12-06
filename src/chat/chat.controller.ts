@@ -424,6 +424,36 @@ this.nsp.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
     }
   }
 
+
+  private async _handleDelivered(
+  socket: Socket,
+  receiver: AuthedUser,
+  payload: ChatDeliveredPayload
+) {
+  const peerId = Number(payload?.peerId);
+  const messageId = Number(payload?.messageId);
+
+  if (!peerId || !messageId) return;
+
+  const { rowCount } = await this.db.query(
+    `UPDATE chat_messages
+     SET is_delivered = 1, updated_at = NOW()
+     WHERE id = $1
+       AND sender_id = $2
+       AND receiver_id = $3
+       AND is_deleted = 0
+       AND is_delivered = 0`,
+    [messageId, peerId, receiver.id]
+  );
+
+  if ((rowCount ?? 0) > 0) {
+    this.nsp.to(userRoom(peerId)).emit("chat:receipt", {
+      message_id: messageId,
+      status: "delivered",
+    });
+  }
+  }
+
   private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadPayload) {
     const peerId = Number(payload?.peerId);
     const messageId = payload?.messageId;
