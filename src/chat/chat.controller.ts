@@ -554,7 +554,15 @@ private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadP
       socket.emit("chat:history", { messages: rows });
 
       const peerOnline = this.presence.isOnline(peerId);
-      socket.emit("chat:presence", { userId: peerId, online: peerOnline, lastSeen: null });
+const lastSeen = peerOnline
+  ? null
+  : await this.presence.getLastSeen(peerId, this.redis);
+
+socket.emit("chat:presence", {
+  userId: peerId,
+  online: peerOnline,
+  lastSeen,
+});
     } catch (err) {
       console.error("[chat] history error:", err);
       socket.emit("chat:error", { code: 500, message: "Could not load history." });
