@@ -453,36 +453,52 @@ this.nsp.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
     });
   }
   }
+  
+private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadPayload) {
+  const peerId = Number(payload?.peerId);
+  const messageId = Number(payload?.messageId);
+
+  if (!Number.isSafeInteger(peerId) || peerId <= 0) return;
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) return;
+
+  const { rows } = await this.db.query<{ id: number }>(
+    `UPDATE chat_messages
+     SET is_read = 1, is_delivered = 1, updated_at = NOW()
+     WHERE sender_id = $1
+       AND receiver_id = $2
+       AND id <= $3
+       AND is_read = 0
+       AND is_deleted = 0
+     RETURNING id`,
+    [peerId, reader.id, messageId]
+  );
+
+  // Only reduce the unread count for messages actually marked read.
+  if (rows.length > 0) {
+    await this.redis.eval(
+      `local count = redis.call('HINCRBY', KEYS[1], ARGV[1], -tonumber(ARGV[2]))
+       if count <= 0 then
+         redis.call('HDEL', KEYS[1], ARGV[1])
+         return 0
+       end
+       return count`,
+      1,
+      unreadKey(reader.id),
+      String(peerId),
+      String(rows.length)
+    ).catch(() => {});
+  }
+
+  for (const row of rows) {
+    this.nsp.to(userRoom(peerId)).emit("chat:receipt", {
+      message_id: row.id,
+      status: "read",
+    });
+  }
+}
+  
 
   
-  private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadPayload) {
-    const peerId = Number(payload?.peerId);
-    const messageId = Number(payload?.messageId);
-
-    if (!Number.isSafeInteger(peerId) || peerId <= 0) return;
-    if (!Number.isSafeInteger(messageId) || messageId <= 0) return;
-
-    const { rows } = await this.db.query<{ id: number }>(
-      `UPDATE chat_messages
-       SET is_read = 1, is_delivered = 1, updated_at = NOW()
-       WHERE sender_id = $1
-         AND receiver_id = $2
-         AND id <= $3
-         AND is_read = 0
-         AND is_deleted = 0
-       RETURNING id`,
-      [peerId, reader.id, messageId]
-    );
-
-    await this.redis.hdel(unreadKey(reader.id), String(peerId)).catch(() => {});
-
-    for (const row of rows) {
-      this.nsp.to(userRoom(peerId)).emit("chat:receipt", {
-        message_id: row.id,
-        status: "read",
-      });
-    }
-  }
   
 
   private async _handleTyping(_socket: Socket, sender: AuthedUser, payload: ChatTypingPayload) {
