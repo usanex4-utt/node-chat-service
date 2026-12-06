@@ -1,6 +1,6 @@
 // src/server.ts
 import http from "node:http";
-import express from "express";
+import express, { Request, Response } from "express"; // ✅ Types add kiye
 import cors from "cors";
 import { Server as IOServer } from "socket.io";
 
@@ -11,6 +11,7 @@ import { attachChatController } from "./chat/chat.controller.js";
 import { startRedisBridge } from "./bridge/redis_bridge.js";
 
 const app = express();
+
 app.use(
   cors({
     origin: config.corsOrigins.length ? config.corsOrigins : true,
@@ -34,24 +35,29 @@ const io = new IOServer(httpServer, {
 attachChatController({ io, db, redis });
 startRedisBridge(io); // optional
 
-app.get("/health", (_req, res) => {
+// ✅ FIX: _req aur res ko explicit types diye
+app.get("/health", (_req: Request, res: Response) => {
   res.json({ ok: true, service: "node-chat-service", ts: Date.now() });
 });
 
 const PORT = Number(process.env.PORT ?? 8080);
+
 httpServer.listen(PORT, () => {
   console.log(`[node-chat] listening on :${PORT} (${config.env})`);
 });
 
 // Graceful shutdown
 let shuttingDown = false;
+
 async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
+
   console.log(`\n[node-chat] ${signal} received, shutting down...`);
 
   io.close();
   httpServer.close();
+
   await redis.quit().catch(() => {});
   await db.end().catch(() => {});
 
