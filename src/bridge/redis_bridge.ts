@@ -9,11 +9,11 @@ interface WsPayload {
 }
 
 export function startRedisBridge(io: Server): void {
-  redisSub.subscribe(keys.wsBroadcast).catch((e) => {
+  redisSub.subscribe(keys.wsBroadcast).catch((e: any) => {
     console.error("[bridge] subscribe failed", e);
   });
 
-  redisSub.on("message", (channel, raw) => {
+  redisSub.on("message", (channel: string, raw: string) => {
     if (channel !== keys.wsBroadcast) return;
 
     let data: WsPayload;

@@ -1,8 +1,10 @@
 // src/chat/chat.controller.ts
 import type { Server, Namespace, Socket } from "socket.io";
-import type { Pool } from "pg";
-import type Redis from "ioredis";
+import type { Pool } from "pg"; 
 import axios from "axios";
+
+// ✅ FIX: RedisClient type import kiya
+import { RedisClient } from "../redis.js";
 
 // =========================================================
 // Config
@@ -15,10 +17,8 @@ const IDEM_RESULT_TTL   = 600;
 const RATE_LIMIT_PER_10S = 10;
 const RATE_LIMIT_WINDOW  = 10;
 
-const FASTAPI_INTERNAL_PUSH_URL =
-  process.env.FASTAPI_INTERNAL_PUSH_URL || "";
-const FASTAPI_INTERNAL_PUSH_SECRET =
-  process.env.FASTAPI_INTERNAL_PUSH_SECRET || "";
+const FASTAPI_INTERNAL_PUSH_URL = process.env.FASTAPI_INTERNAL_PUSH_URL || "";
+const FASTAPI_INTERNAL_PUSH_SECRET = process.env.FASTAPI_INTERNAL_PUSH_SECRET || "";
 
 // =========================================================
 // Types
@@ -63,18 +63,12 @@ interface ChatHistoryPayload {
   offset?: number;
 }
 
-// A single inserted row
 interface InsertedRow {
   id: number;
   created_at: string;
 }
 
-// =========================================================
-// Key helpers (import from redis.ts to stay in sync)
-// =========================================================
-
 import {
-  redis as defaultRedis,
   keys,
   idemLockKey,
   idemResKey,
@@ -93,7 +87,8 @@ const rlKey       = keys.rateLimit;
 class PresenceCounter {
   private counts = new Map<number, number>();
 
-  async add(userId: number, redis: Redis): Promise<boolean> {
+  // ✅ FIX: Redis ki jagah RedisClient use kiya
+  async add(userId: number, redis: RedisClient): Promise<boolean> {
     const prev = this.counts.get(userId) ?? 0;
     this.counts.set(userId, prev + 1);
     if (prev === 0) {
@@ -103,7 +98,7 @@ class PresenceCounter {
     return false;
   }
 
-  async remove(userId: number, redis: Redis): Promise<boolean> {
+  async remove(userId: number, redis: RedisClient): Promise<boolean> {
     const prev = this.counts.get(userId) ?? 0;
     if (prev <= 0) return false;
     const next = prev - 1;
@@ -116,16 +111,14 @@ class PresenceCounter {
     return false;
   }
 
-  async heartbeat(userId: number, redis: Redis): Promise<void> {
+  async heartbeat(userId: number, redis: RedisClient): Promise<void> {
     if ((this.counts.get(userId) ?? 0) > 0) {
       await this.refreshTTL(userId, redis);
     }
   }
 
-  private async refreshTTL(userId: number, redis: Redis): Promise<void> {
-    await redis
-      .set(presenceKey(userId), "1", "EX", PRESENCE_TTL)
-      .catch(() => {});
+  private async refreshTTL(userId: number, redis: RedisClient): Promise<void> {
+    await redis.set(presenceKey(userId), "1", "EX", PRESENCE_TTL).catch(() => {});
   }
 
   isOnline(userId: number): boolean {
@@ -140,10 +133,10 @@ class PresenceCounter {
 export class ChatController {
   private nsp: Namespace;
   private db: Pool;
-  private redis: Redis;
+  private redis: RedisClient; // ✅ FIX
   private presence = new PresenceCounter();
 
-  constructor(opts: { io: Server; db: Pool; redis: Redis }) {
+  constructor(opts: { io: Server; db: Pool; redis: RedisClient }) { // ✅ FIX
     this.db = opts.db;
     this.redis = opts.redis;
     this.nsp = opts.io.of("/chat");
@@ -151,18 +144,13 @@ export class ChatController {
     this._attachHandlers();
   }
 
-  // -----------------------------------------------------
-  // Middleware: session auth
-  // -----------------------------------------------------
-
   private _attachMiddleware() {
     this.nsp.use(async (socket, next) => {
       try {
         const token: string | undefined =
           (socket.handshake.auth?.token as string | undefined) ||
           (socket.handshake.headers.authorization as string | undefined)
-            ?.replace(/^Bearer\s+/i, "")
-            .trim() ||
+            ?.replace(/^Bearer\s+/i, "").trim() ||
           (socket.handshake.query?.token as string | undefined);
 
         if (!token) return next(new Error("unauthorized"));
@@ -182,10 +170,7 @@ export class ChatController {
     });
   }
 
-  private async _resolveUserFromSession(
-    token: string
-  ): Promise<AuthedUser | null> {
-    // Redis fast path
+  private async _resolveUserFromSession(token: string): Promise<AuthedUser | null> {
     try {
       const raw = await this.redis.get(sessionKey(token));
       if (raw) {
@@ -202,13 +187,10 @@ export class ChatController {
       console.warn("[chat] redis session read failed:", err);
     }
 
-    // DB fallback
     try {
       const { rows } = await this.db.query(
         `SELECT user_id FROM user_sessions
-         WHERE session_token = $1
-           AND is_active = TRUE
-           AND expires_at > NOW()
+         WHERE session_token = $1 AND is_active = TRUE AND expires_at > NOW()
          LIMIT 1`,
         [token]
       );
@@ -218,14 +200,12 @@ export class ChatController {
       if (!user) return null;
 
       const exp = Math.floor(Date.now() / 1000) + SESSION_TTL;
-      await this.redis
-        .set(
-          sessionKey(token),
-          JSON.stringify({ user_id: user.id, exp }),
-          "EX",
-          SESSION_TTL
-        )
-        .catch(() => {});
+      await this.redis.set(
+        sessionKey(token),
+        JSON.stringify({ user_id: user.id, exp }),
+        "EX",
+        SESSION_TTL
+      ).catch(() => {});
 
       return user;
     } catch (err) {
@@ -251,10 +231,6 @@ export class ChatController {
       profile_photo: u.profile_photo ?? null,
     };
   }
-
-  // -----------------------------------------------------
-  // Connection handler
-  // -----------------------------------------------------
 
   private _attachHandlers() {
     this.nsp.on("connection", async (socket: Socket) => {
@@ -311,12 +287,8 @@ export class ChatController {
 
       socket.on("disconnect", async () => {
         clearInterval(heartbeat);
-        console.log(
-          `[chat] user ${user.username} (${user.id}) disconnected`
-        );
-        const socketsLeft = await this.nsp
-          .in(userRoom(user.id))
-          .fetchSockets();
+        console.log(`[chat] user ${user.username} (${user.id}) disconnected`);
+        const socketsLeft = await this.nsp.in(userRoom(user.id)).fetchSockets();
         if (socketsLeft.length === 0) {
           await this.presence.remove(user.id, this.redis);
         }
@@ -324,16 +296,7 @@ export class ChatController {
     });
   }
 
-  // -----------------------------------------------------
-  // chat:send
-  // -----------------------------------------------------
-
-  private async _handleSend(
-    socket: Socket,
-    sender: AuthedUser,
-    payload: ChatSendPayload
-  ) {
-    // ---- Validate ----
+  private async _handleSend(socket: Socket, sender: AuthedUser, payload: ChatSendPayload) {
     const receiverId = Number(payload?.receiverId);
     const content = (payload?.content ?? "").toString().slice(0, 10_000);
     const clientMessageId = (payload?.clientMessageId ?? "").toString();
@@ -341,37 +304,20 @@ export class ChatController {
     const mediaType = payload?.mediaType ?? null;
     const replyToMessageId = payload?.replyToMessageId ?? null;
 
-    if (!receiverId || isNaN(receiverId)) {
-      return { error: "invalid_receiver" };
-    }
-    if (!clientMessageId) {
-      return { error: "missing_client_message_id" };
-    }
-    if (sender.id === receiverId) {
-      return { error: "cannot_message_self" };
-    }
-    if (!content && !mediaUrl) {
-      return { error: "empty_message" };
-    }
+    if (!receiverId || isNaN(receiverId)) return { error: "invalid_receiver" };
+    if (!clientMessageId) return { error: "missing_client_message_id" };
+    if (sender.id === receiverId) return { error: "cannot_message_self" };
+    if (!content && !mediaUrl) return { error: "empty_message" };
 
-    // ---- Rate limit ----
     const rl = await this._rateLimit("chat_send", sender.id);
-    if (!rl) {
-      return { error: "rate_limited" };
-    }
+    if (!rl) return { error: "rate_limited" };
 
-    // ---- Idempotency check ----
     const idemBase = `${sender.id}:${receiverId}:${clientMessageId}`;
-    const cached = await this.redis
-      .get(idemResKey(idemBase))
-      .catch(() => null);
+    const cached = await this.redis.get(idemResKey(idemBase)).catch(() => null);
 
     if (cached) {
       try {
-        const parsed = JSON.parse(cached) as {
-          message_id: number;
-          created_at: string;
-        };
+        const parsed = JSON.parse(cached) as { message_id: number; created_at: string };
         return {
           client_message_id: clientMessageId,
           message_id: parsed.message_id,
@@ -379,73 +325,43 @@ export class ChatController {
           status: "sent",
           duplicate: true,
         };
-      } catch {
-        /* ignore */
-      }
+      } catch { /* ignore */ }
     }
 
-    // ---- Connection requirement ----
     const connected = await this._requireConnected(sender.id, receiverId);
-    if (!connected) {
-      return { error: "not_connected" };
-    }
+    if (!connected) return { error: "not_connected" };
 
-    // ---- Reply validation ----
     if (replyToMessageId) {
       const { rows } = await this.db.query(
         `SELECT id FROM chat_messages
          WHERE id = $1 AND is_deleted = 0
-           AND ((sender_id = $2 AND receiver_id = $3)
-             OR (sender_id = $3 AND receiver_id = $2))
+           AND ((sender_id = $2 AND receiver_id = $3) OR (sender_id = $3 AND receiver_id = $2))
          LIMIT 1`,
         [replyToMessageId, sender.id, receiverId]
       );
-      if (rows.length === 0) {
-        return { error: "invalid_reply" };
-      }
+      if (rows.length === 0) return { error: "invalid_reply" };
     }
 
-    // ---- Acquire idempotency lock ----
     const lockKey = idemLockKey(idemBase);
-    const locked = await this.redis
-      .set(lockKey, "1", "EX", IDEM_LOCK_TTL, "NX")
-      .catch(() => "OK");
-
-    if (locked !== "OK") {
-      return { error: "already_processing" };
-    }
+    const locked = await this.redis.set(lockKey, "1", "EX", IDEM_LOCK_TTL, "NX").catch(() => "OK");
+    if (locked !== "OK") return { error: "already_processing" };
 
     try {
-      // ---- Insert ----
       const { rows } = await this.db.query<InsertedRow>(
         `INSERT INTO chat_messages
            (sender_id, receiver_id, content, media_url, media_type,
-            reply_to_message_id, is_read, is_delivered, is_deleted,
-            created_at, updated_at)
+            reply_to_message_id, is_read, is_delivered, is_deleted, created_at, updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,0,0,0, NOW(), NOW())
          RETURNING id, created_at`,
-        [
-          sender.id,
-          receiverId,
-          content || null,
-          mediaUrl,
-          mediaType,
-          replyToMessageId,
-        ]
+        [sender.id, receiverId, content || null, mediaUrl, mediaType, replyToMessageId]
       );
 
-      // ✅ FIX: non-null assertion ke badle explicit check
       const inserted = rows[0];
       if (!inserted) {
-        socket.emit("chat:error", {
-          client_message_id: clientMessageId,
-          code: 500,
-          message: "Message insert returned no row.",
-        });
+        socket.emit("chat:error", { client_message_id: clientMessageId, code: 500, message: "Message insert returned no row." });
         return { error: "db_error" };
       }
 
-      // Ab `inserted` ka type `InsertedRow` hai (never null)
       const wireMessage = {
         id: inserted.id,
         sender_id: sender.id,
@@ -462,27 +378,15 @@ export class ChatController {
         client_message_id: clientMessageId,
       };
 
-      // Cache idempotency result
-      await this.redis
-        .set(
-          idemResKey(idemBase),
-          JSON.stringify({
-            message_id: inserted.id,
-            created_at: inserted.created_at,
-          }),
-          "EX",
-          IDEM_RESULT_TTL
-        )
-        .catch(() => {});
+      await this.redis.set(
+        idemResKey(idemBase),
+        JSON.stringify({ message_id: inserted.id, created_at: inserted.created_at }),
+        "EX",
+        IDEM_RESULT_TTL
+      ).catch(() => {});
 
-      // Deliver
-      this.nsp
-        .to(userRoom(receiverId))
-        .emit("chat:message", { message: wireMessage });
-
-      socket
-        .to(userRoom(sender.id))
-        .emit("chat:message", { message: wireMessage });
+      this.nsp.to(userRoom(receiverId)).emit("chat:message", { message: wireMessage });
+      socket.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
 
       socket.emit("chat:ack", {
         client_message_id: clientMessageId,
@@ -491,19 +395,10 @@ export class ChatController {
         status: "sent",
       });
 
-      // Unread
-      await this.redis
-        .hincrby(unreadKey(receiverId), String(sender.id), 1)
-        .catch(() => {});
+      await this.redis.hincrby(unreadKey(receiverId), String(sender.id), 1).catch(() => {});
 
-      // Offline push
-      this._pushIfOffline(
-        sender,
-        receiverId,
-        content,
-        mediaType,
-        inserted.id
-      ).catch((err) => console.warn("[chat] push failed:", err));
+      this._pushIfOffline(sender, receiverId, content, mediaType, inserted.id)
+        .catch((err) => console.warn("[chat] push failed:", err));
 
       return {
         client_message_id: clientMessageId,
@@ -513,26 +408,14 @@ export class ChatController {
       };
     } catch (err) {
       console.error("[chat] send db error:", err);
-      socket.emit("chat:error", {
-        client_message_id: clientMessageId,
-        code: 500,
-        message: "Message could not be saved.",
-      });
+      socket.emit("chat:error", { client_message_id: clientMessageId, code: 500, message: "Message could not be saved." });
       return { error: "db_error" };
     } finally {
       await this.redis.del(lockKey).catch(() => {});
     }
   }
 
-  // -----------------------------------------------------
-  // chat:read
-  // -----------------------------------------------------
-
-  private async _handleRead(
-    socket: Socket,
-    reader: AuthedUser,
-    payload: ChatReadPayload
-  ) {
+  private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadPayload) {
     const peerId = Number(payload?.peerId);
     const messageId = payload?.messageId;
     if (!peerId || messageId == null) return;
@@ -540,49 +423,24 @@ export class ChatController {
     const { rowCount } = await this.db.query(
       `UPDATE chat_messages
        SET is_read = 1, is_delivered = 1, updated_at = NOW()
-       WHERE sender_id = $1 AND receiver_id = $2
-         AND is_read = 0 AND is_deleted = 0`,
+       WHERE sender_id = $1 AND receiver_id = $2 AND is_read = 0 AND is_deleted = 0`,
       [peerId, reader.id]
     );
 
-    await this.redis
-      .hdel(unreadKey(reader.id), String(peerId))
-      .catch(() => {});
+    await this.redis.hdel(unreadKey(reader.id), String(peerId)).catch(() => {});
 
     if ((rowCount ?? 0) > 0) {
-      this.nsp.to(userRoom(peerId)).emit("chat:receipt", {
-        message_id: messageId,
-        status: "read",
-      });
+      this.nsp.to(userRoom(peerId)).emit("chat:receipt", { message_id: messageId, status: "read" });
     }
   }
 
-  // -----------------------------------------------------
-  // chat:typing
-  // -----------------------------------------------------
-
-  private async _handleTyping(
-    _socket: Socket,
-    sender: AuthedUser,
-    payload: ChatTypingPayload
-  ) {
+  private async _handleTyping(_socket: Socket, sender: AuthedUser, payload: ChatTypingPayload) {
     const peerId = Number(payload?.peerId);
     if (!peerId) return;
-    this.nsp.to(userRoom(peerId)).emit("chat:typing", {
-      userId: sender.id,
-      isTyping: !!payload.isTyping,
-    });
+    this.nsp.to(userRoom(peerId)).emit("chat:typing", { userId: sender.id, isTyping: !!payload.isTyping });
   }
 
-  // -----------------------------------------------------
-  // chat:history
-  // -----------------------------------------------------
-
-  private async _handleHistory(
-    socket: Socket,
-    user: AuthedUser,
-    payload: ChatHistoryPayload
-  ) {
+  private async _handleHistory(socket: Socket, user: AuthedUser, payload: ChatHistoryPayload) {
     const peerId = Number(payload?.peerId);
     if (!peerId) return;
 
@@ -592,12 +450,10 @@ export class ChatController {
     try {
       const { rows } = await this.db.query(
         `SELECT id, sender_id, receiver_id, content, media_url, media_type,
-                reply_to_message_id, is_read, is_delivered, is_deleted,
-                created_at, updated_at
+                reply_to_message_id, is_read, is_delivered, is_deleted, created_at, updated_at
          FROM chat_messages
          WHERE is_deleted = 0
-           AND ((sender_id = $1 AND receiver_id = $2)
-             OR (sender_id = $2 AND receiver_id = $1))
+           AND ((sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1))
          ORDER BY created_at ASC, id ASC
          LIMIT $3 OFFSET $4`,
         [user.id, peerId, limit, offset]
@@ -606,41 +462,26 @@ export class ChatController {
       socket.emit("chat:history", { messages: rows });
 
       const peerOnline = this.presence.isOnline(peerId);
-      socket.emit("chat:presence", {
-        userId: peerId,
-        online: peerOnline,
-        lastSeen: null,
-      });
+      socket.emit("chat:presence", { userId: peerId, online: peerOnline, lastSeen: null });
     } catch (err) {
       console.error("[chat] history error:", err);
-      socket.emit("chat:error", {
-        code: 500,
-        message: "Could not load history.",
-      });
+      socket.emit("chat:error", { code: 500, message: "Could not load history." });
     }
   }
-
-  // -----------------------------------------------------
-  // Helpers
-  // -----------------------------------------------------
 
   private async _requireConnected(a: number, b: number): Promise<boolean> {
     if (a === b) return true;
     const { rows } = await this.db.query(
       `SELECT id FROM user_connections
        WHERE status IN ('connected','accepted')
-         AND ((user_one_id = $1 AND user_two_id = $2)
-           OR (user_one_id = $2 AND user_two_id = $1))
+         AND ((user_one_id = $1 AND user_two_id = $2) OR (user_one_id = $2 AND user_two_id = $1))
        LIMIT 1`,
       [a, b]
     );
     return rows.length > 0;
   }
 
-  private async _rateLimit(
-    action: string,
-    userId: number | string
-  ): Promise<boolean> {
+  private async _rateLimit(action: string, userId: number | string): Promise<boolean> {
     const key = rlKey(action, userId);
     try {
       const count = await this.redis.incr(key);
@@ -654,18 +495,12 @@ export class ChatController {
   }
 
   private async _pushIfOffline(
-    sender: AuthedUser,
-    receiverId: number,
-    content: string,
-    mediaType: string | null | undefined,
-    messageId: number
+    sender: AuthedUser, receiverId: number, content: string, mediaType: string | null | undefined, messageId: number
   ) {
     if (this.presence.isOnline(receiverId)) return;
     if (!FASTAPI_INTERNAL_PUSH_URL) return;
 
-    const body =
-      (content && content.trim()) ||
-      (mediaType ? `Sent a ${mediaType}` : "New message");
+    const body = (content && content.trim()) || (mediaType ? `Sent a ${mediaType}` : "New message");
 
     await axios.post(
       FASTAPI_INTERNAL_PUSH_URL,
@@ -691,14 +526,6 @@ export class ChatController {
   }
 }
 
-// =========================================================
-// Factory
-// =========================================================
-
-export function attachChatController(opts: {
-  io: Server;
-  db: Pool;
-  redis: Redis;
-}): ChatController {
+export function attachChatController(opts: { io: Server; db: Pool; redis: RedisClient }): ChatController {
   return new ChatController(opts);
 }
