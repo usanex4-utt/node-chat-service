@@ -454,24 +454,35 @@ this.nsp.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
   }
   }
 
+  
   private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadPayload) {
     const peerId = Number(payload?.peerId);
-    const messageId = payload?.messageId;
-    if (!peerId || messageId == null) return;
+    const messageId = Number(payload?.messageId);
 
-    const { rowCount } = await this.db.query(
+    if (!peerId || !messageId) return;
+
+    const { rows } = await this.db.query<{ id: number }>(
       `UPDATE chat_messages
        SET is_read = 1, is_delivered = 1, updated_at = NOW()
-       WHERE sender_id = $1 AND receiver_id = $2 AND is_read = 0 AND is_deleted = 0`,
+       WHERE sender_id = $1
+         AND receiver_id = $2
+         AND is_read = 0
+         AND is_deleted = 0
+       RETURNING id`,
       [peerId, reader.id]
     );
 
     await this.redis.hdel(unreadKey(reader.id), String(peerId)).catch(() => {});
 
-    if ((rowCount ?? 0) > 0) {
-      this.nsp.to(userRoom(peerId)).emit("chat:receipt", { message_id: messageId, status: "read" });
+    // Send Seen receipt for every message updated
+    for (const row of rows) {
+      this.nsp.to(userRoom(peerId)).emit("chat:receipt", {
+        message_id: row.id,
+        status: "read",
+      });
     }
   }
+  
 
   private async _handleTyping(_socket: Socket, sender: AuthedUser, payload: ChatTypingPayload) {
     const peerId = Number(payload?.peerId);
