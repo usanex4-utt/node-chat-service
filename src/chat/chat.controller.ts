@@ -270,10 +270,14 @@ export class ChatController {
       console.log(`[chat] user ${user.username} (${user.id}) connected`);
 
       await socket.join(userRoom(user.id));
-      await this.presence.add(user.id, this.redis);
 
-      socket.emit("connected", { userId: user.id });
+const becameOnline = await this.presence.add(user.id, this.redis);
 
+socket.emit("connected", { userId: user.id });
+
+if (becameOnline) {
+  await this._broadcastPresence(user.id, true, null);
+}
       const heartbeat = setInterval(() => {
         this.presence.heartbeat(user.id, this.redis).catch(() => {});
       }, 30_000);
@@ -321,13 +325,34 @@ export class ChatController {
       });
 
       socket.on("disconnect", async () => {
-        clearInterval(heartbeat);
-        console.log(`[chat] user ${user.username} (${user.id}) disconnected`);
-        const socketsLeft = await this.nsp.in(userRoom(user.id)).fetchSockets();
-        if (socketsLeft.length === 0) {
-          await this.presence.remove(user.id, this.redis);
-        }
-      });
+  clearInterval(heartbeat);
+
+  console.log(`[chat] user ${user.username} (${user.id}) disconnected`);
+
+  const wentOffline = await this.presence.remove(user.id, this.redis);
+  const socketsLeft = await this.nsp.in(userRoom(user.id)).fetchSockets();
+
+  if (socketsLeft.length === 0) {
+    for (const [key, timer] of this.typingTimers.entries()) {
+      if (key.startsWith(`${user.id}:`)) {
+        clearTimeout(timer);
+        this.typingTimers.delete(key);
+
+        const peerId = Number(key.split(":")[1]);
+
+        this.nsp.to(userRoom(peerId)).emit("chat:typing", {
+          userId: user.id,
+          isTyping: false,
+        });
+      }
+    }
+
+    if (wentOffline) {
+      const lastSeen = await this.presence.getLastSeen(user.id, this.redis);
+      await this._broadcastPresence(user.id, false, lastSeen);
+    }
+  }
+});
     });
   }
 
