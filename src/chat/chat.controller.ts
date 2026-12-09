@@ -488,6 +488,72 @@ this.nsp.to(userRoom(sender.id)).emit("chat:message", { message: wireMessage });
     }
   }
 
+  
+  private async _handleEdit(editor: AuthedUser, payload: ChatEditPayload) {
+    const peerId = Number(payload?.peerId);
+    const messageId = Number(payload?.messageId);
+    const content = (payload?.content ?? "").toString().trim();
+
+    if (!Number.isSafeInteger(peerId) || peerId <= 0) {
+      return { error: "invalid_peer" };
+    }
+
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+      return { error: "invalid_message" };
+    }
+
+    if (editor.id === peerId) {
+      return { error: "invalid_peer" };
+    }
+
+    if (!content || content.length > 10_000) {
+      return { error: "invalid_content" };
+    }
+
+    const connected = await this._requireConnected(editor.id, peerId);
+    if (!connected) return { error: "not_connected" };
+
+    const allowed = await this._rateLimit("chat_edit", editor.id);
+    if (!allowed) return { error: "rate_limited" };
+
+    const { rows } = await this.db.query(
+      `UPDATE chat_messages
+       SET content = $1,
+           is_edited = 1,
+           updated_at = NOW()
+       WHERE id = $2
+         AND sender_id = $3
+         AND receiver_id = $4
+         AND is_deleted = 0
+         AND media_url IS NULL
+       RETURNING id, sender_id, receiver_id, content,
+                 media_url, media_type, reply_to_message_id,
+                 is_read, is_delivered, is_deleted, is_edited,
+                 created_at, updated_at`,
+      [content, messageId, editor.id, peerId]
+    );
+
+    if (rows.length === 0) {
+      return { error: "message_not_editable" };
+    }
+
+    const message = rows[0];
+
+    this.nsp.to(userRoom(editor.id)).emit("chat:message:edited", {
+      message,
+    });
+
+    this.nsp.to(userRoom(peerId)).emit("chat:message:edited", {
+      message,
+    });
+
+    return {
+      status: "edited",
+      message,
+    };
+  }
+  
+
 
   private async _handleDelivered(
   socket: Socket,
