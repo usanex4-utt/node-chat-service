@@ -446,6 +446,7 @@ if (becameOnline) {
         is_read: 0,
         is_delivered: 0,
         is_deleted: 0,
+        is_edited: 0,
         created_at: inserted.created_at,
         updated_at: inserted.created_at,
         client_message_id: clientMessageId,
