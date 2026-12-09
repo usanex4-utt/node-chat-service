@@ -46,6 +46,11 @@ interface ChatSendPayload {
   replyToMessageId?: number | null;
   messageType?: "text" | "image" | "video" | "audio" | "document";
 }
+interface ChatEditPayload {
+  peerId: number;
+  messageId: number | string;
+  content: string;
+}
 
 interface ChatReadPayload {
   peerId: number;
@@ -297,6 +302,14 @@ if (becameOnline) {
               code: 500,
               message: "Message could not be processed.",
             });
+            ack?.({ error: "server_error" });
+          });
+      });
+      socket.on("chat:edit", (payload: ChatEditPayload, ack?: Function) => {
+        this._handleEdit(user, payload)
+          .then((result) => ack?.(result))
+          .catch((err) => {
+            console.error("[chat] edit error:", err);
             ack?.({ error: "server_error" });
           });
       });
