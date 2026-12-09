@@ -713,7 +713,8 @@ private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadP
     try {
       const { rows } = await this.db.query(
         `SELECT id, sender_id, receiver_id, content, media_url, media_type,
-                reply_to_message_id, is_read, is_delivered, is_deleted, created_at, updated_at
+                        reply_to_message_id, is_read, is_delivered, is_deleted,
+        is_edited, created_at, updated_at
          FROM chat_messages
          WHERE is_deleted = 0
            AND ((sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1))
