@@ -68,6 +68,7 @@ interface ChatTypingPayload {
 
 interface ChatHistoryPayload {
   peerId: number;
+  requestId?: string;
   limit?: number;
   offset?: number;
 }
@@ -724,7 +725,11 @@ private async _handleRead(socket: Socket, reader: AuthedUser, payload: ChatReadP
         [user.id, peerId, limit, offset]
       );
 
-      socket.emit("chat:history", { messages: rows });
+      socket.emit("chat:history", {
+        peerId,
+        requestId: payload.requestId ?? null,
+        messages: rows,
+      });
 
       const peerOnline = this.presence.isOnline(peerId);
 const lastSeen = peerOnline
