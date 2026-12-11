@@ -2,7 +2,7 @@
 import jwt from "jsonwebtoken";
 
 const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-this";
-const FASTAPI_URL = process.env.FASTAPI_URL || "http://127.0.0.1:8000";
+const FASTAPI_URL = (process.env.FASTAPI_URL || "https://usanex-backendapps.onrender.com").replace(/\/$/, "");
 const FASTAPI_ME_ENDPOINT = "/api/auth/me";
 
 export async function verifyToken(token: string): Promise<number> {
