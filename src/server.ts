@@ -9,7 +9,12 @@ import "dotenv/config";
 import { agoraTokenHandler } from "./handlers/agoraToken.js";
 import { registerCallHandlers } from "./handlers/call.js";
 
-// Token verification
+// Existing session-authenticated chat controller
+import { attachChatController } from "./chat/chat.controller.js";
+import { db } from "./db.js";
+import { redis } from "./redis.js";
+
+// Token verification for notifications
 import { verifyToken } from "./utils/verifyToken.js";
 
 const app = express();
@@ -39,39 +44,23 @@ const io = new Server(httpServer, {
 // ----- Agora Token Route -----
 app.get("/api/rtc/token", agoraTokenHandler);
 
-// ----- Namespaces -----
+// ----- Chat namespace -----
+// Registers chat:send, chat:edit, chat:history, typing, presence and receipts.
+// This controller authenticates the existing UtaNexa session cookie/token.
+attachChatController({ io, db, redis });
+
 const chatNs = io.of("/chat");
-const notifyNs = io.of("/notifications");
-
-// src/server.ts (Dono chatNs aur notifyNs me ye change karein)
-
-chatNs.use(async (socket, next) => {
-  try {
-    const token = socket.handshake.auth?.token;
-    if (!token) {
-      console.log("❌ [Socket Auth] Token missing from client");
-      return next(new Error("unauthorized"));
-    }
-    
-    const userId = await verifyToken(token);
-    socket.data.userId = userId;
-    socket.join(`user:${userId}`);
-    next();
-  } catch (e: any) {
-    console.log("❌ [Socket Auth Error]:", e.message); // <--- Ye line add karein
-    next(new Error("unauthorized"));
+chatNs.on("connection", (socket) => {
+  const userId = socket.data.user?.id;
+  if (userId) {
+    socket.emit("connected", { userId });
+    registerCallHandlers(io, socket, userId);
   }
 });
 
-chatNs.on("connection", (socket) => {
-  const userId = socket.data.userId;
-  socket.emit("connected", { userId });
-
-  // Register call handlers (Agora signaling)
-  registerCallHandlers(io, socket, userId);
-});
-
 // ----- Notifications Namespace -----
+const notifyNs = io.of("/notifications");
+
 notifyNs.use(async (socket, next) => {
   try {
     const token = socket.handshake.auth?.token;
@@ -80,7 +69,7 @@ notifyNs.use(async (socket, next) => {
     socket.data.userId = userId;
     socket.join(`user:${userId}`);
     next();
-  } catch (e) {
+  } catch {
     next(new Error("unauthorized"));
   }
 });
