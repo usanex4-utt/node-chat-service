@@ -43,17 +43,22 @@ app.get("/api/rtc/token", agoraTokenHandler);
 const chatNs = io.of("/chat");
 const notifyNs = io.of("/notifications");
 
-// ----- Chat Namespace -----
+// src/server.ts (Dono chatNs aur notifyNs me ye change karein)
+
 chatNs.use(async (socket, next) => {
   try {
     const token = socket.handshake.auth?.token;
-    if (!token) return next(new Error("unauthorized"));
+    if (!token) {
+      console.log("❌ [Socket Auth] Token missing from client");
+      return next(new Error("unauthorized"));
+    }
     
     const userId = await verifyToken(token);
     socket.data.userId = userId;
     socket.join(`user:${userId}`);
     next();
-  } catch (e) {
+  } catch (e: any) {
+    console.log("❌ [Socket Auth Error]:", e.message); // <--- Ye line add karein
     next(new Error("unauthorized"));
   }
 });
