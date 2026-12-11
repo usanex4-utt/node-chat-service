@@ -37,7 +37,7 @@ export async function verifyToken(token: string): Promise<number> {
 
     const data = await response.json();
     
-    // FastAPI response ke hisaab se ID nikaalein (Aapka app d.user return karta hai)
+    // FastAPI response ke hisaab se ID nikaalein (Aapka app d.user retur karta hai)
     const userId = data?.user?.id || data?.user?.user_id || data?.id || data?.user_id;
     
     if (!userId) {
