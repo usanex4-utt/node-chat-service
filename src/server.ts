@@ -6,7 +6,7 @@ import cors from "cors";
 import "dotenv/config";
 
 // Agora + Call handlers
-import { agoraTokenHandler } from "./handlers/agoraToken";
+import { agoraTokenHandler } from "./handlers/agoraToken.js";
 import { registerCallHandlers } from "./handlers/call.js";
 
 // Token verification
