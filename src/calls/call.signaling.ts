@@ -1,0 +1,204 @@
+// src/calls/call.signaling.ts
+import { randomUUID } from "node:crypto";
+import type { Namespace } from "socket.io";
+import { redis, userRoom } from "../redis/index.js";
+import {
+  CALL_HEARTBEAT_INTERVAL,
+  CALL_SIGNAL_LIMIT,
+  CALL_SIGNAL_WINDOW,
+  CALL_STATE_TTL,
+  CALL_TIMEOUTS_KEY,
+  MAX_WEBRTC_SIGNAL_BYTES,
+  callPairKey,
+  callUserKey,
+} from "../config/constants.js";
+import { rateLimit } from "../chat/chat.validation.js";
+import { requireConnected } from "../chat/chat.history.js";
+import { refreshCall } from "./call.state.js";
+import { terminateCall } from "./call.history.js";
+import type { CallState } from "../chat/chat.types.js";
+
+export async function handleCallAccept(
+  nsp: Namespace,
+  userId: number,
+  payload: { to?: number },
+  ack?: (result: any) => void
+) {
+  try {
+    const peerId = Number(payload?.to);
+    if (!Number.isSafeInteger(peerId) || peerId <= 0 || peerId === userId) {
+      ack?.({ error: "invalid_peer" });
+      return;
+    }
+    if (!(await requireConnected(userId, peerId))) {
+      ack?.({ error: "not_connected" });
+      return;
+    }
+
+    const acceptedAt = Date.now();
+    const fallbackCallId = randomUUID();
+
+    const result = await redis.eval(
+      `
+      local raw = redis.call("GET", KEYS[3])
+      if not raw then return nil end
+      local ok, call = pcall(cjson.decode, raw)
+      if not ok or not call then return nil end
+      if tonumber(call.callerId) ~= tonumber(ARGV[1])
+        or tonumber(call.calleeId) ~= tonumber(ARGV[2])
+        or call.status ~= "ringing" then return nil end
+      if redis.call("GET", KEYS[1]) ~= ARGV[1]
+        or redis.call("GET", KEYS[2]) ~= ARGV[2] then return nil end
+      if not call.callId then call.callId = ARGV[5] end
+      call.status = "accepted"
+      call.acceptedAt = tonumber(ARGV[4])
+      redis.call("SET", KEYS[3], cjson.encode(call), "EX", ARGV[3])
+      redis.call("EXPIRE", KEYS[1], ARGV[3])
+      redis.call("EXPIRE", KEYS[2], ARGV[3])
+      redis.call("ZREM", KEYS[4], KEYS[3])
+      return cjson.encode(call)
+      `,
+      4,
+      callUserKey(userId),
+      callUserKey(peerId),
+      callPairKey(userId, peerId),
+      CALL_TIMEOUTS_KEY,
+      String(peerId),
+      String(userId),
+      String(CALL_STATE_TTL),
+      String(acceptedAt),
+      fallbackCallId
+    );
+
+    if (!result || typeof result !== "string") {
+      ack?.({ error: "call_not_found_or_expired" });
+      return;
+    }
+
+    let acceptedCall: CallState;
+    try {
+      acceptedCall = JSON.parse(result) as CallState;
+    } catch {
+      ack?.({ error: "invalid_call_state" });
+      return;
+    }
+
+    nsp.to(userRoom(peerId)).emit("call:accepted", {
+      from: userId,
+      callId: acceptedCall.callId,
+      callType: acceptedCall.callType,
+      acceptedAt: acceptedCall.acceptedAt,
+    });
+
+    ack?.({
+      status: "accepted",
+      callId: acceptedCall.callId,
+      callType: acceptedCall.callType,
+      acceptedAt: acceptedCall.acceptedAt,
+      heartbeatInterval: CALL_HEARTBEAT_INTERVAL,
+    });
+  } catch (error) {
+    console.error("[call:accept]", error);
+    ack?.({ error: "server_error" });
+  }
+}
+
+export async function handleCallHeartbeat(
+  nsp: Namespace,
+  userId: number,
+  payload: { to?: number }
+) {
+  const peerId = Number(payload?.to);
+  if (!Number.isSafeInteger(peerId) || peerId <= 0 || peerId === userId) return;
+
+  try {
+    const active = await refreshCall(userId, peerId);
+    if (!active) {
+      const call = await terminateCall(nsp, userId, peerId, "cancelled");
+      if (call) {
+        nsp.to(userRoom(peerId)).emit("call:ended", { from: userId });
+        nsp.to(userRoom(userId)).emit("call:ended", { from: peerId });
+      }
+    }
+  } catch (error) {
+    console.error("[call:heartbeat]", error);
+  }
+}
+
+export async function handleCallReject(
+  nsp: Namespace,
+  userId: number,
+  payload: { to?: number }
+) {
+  try {
+    const peerId = Number(payload?.to);
+    if (!Number.isSafeInteger(peerId) || peerId <= 0 || peerId === userId) return;
+
+    const call = await terminateCall(nsp, userId, peerId, "rejected");
+    if (call) nsp.to(userRoom(peerId)).emit("call:rejected", { from: userId });
+  } catch (error) {
+    console.error("[call:reject]", error);
+  }
+}
+
+export async function handleCallEnd(
+  nsp: Namespace,
+  userId: number,
+  payload: { to?: number }
+) {
+  try {
+    const peerId = Number(payload?.to);
+    if (!Number.isSafeInteger(peerId) || peerId <= 0 || peerId === userId) return;
+
+    const call = await terminateCall(nsp, userId, peerId, "cancelled");
+    if (call) nsp.to(userRoom(peerId)).emit("call:ended", { from: userId });
+  } catch (error) {
+    console.error("[call:end]", error);
+  }
+}
+
+export async function relayCallSignal(
+  nsp: Namespace,
+  senderId: number,
+  payload: any,
+  eventName: string,
+  dataKey: string
+) {
+  try {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+
+    const peerId = Number(payload.to);
+    const signalData = payload[dataKey];
+    if (
+      !Number.isSafeInteger(peerId) || peerId <= 0 || peerId === senderId ||
+      !signalData || typeof signalData !== "object" || Array.isArray(signalData)
+    ) return;
+
+    const allowed = await rateLimit(
+      "call_signal",
+      senderId,
+      CALL_SIGNAL_LIMIT,
+      CALL_SIGNAL_WINDOW
+    );
+    if (!allowed) return;
+
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(signalData);
+    } catch {
+      return;
+    }
+    if (!serialized || Buffer.byteLength(serialized, "utf8") > MAX_WEBRTC_SIGNAL_BYTES)
+      return;
+
+    const active = await refreshCall(senderId, peerId);
+    if (!active) return;
+
+    nsp.to(userRoom(peerId)).emit(eventName, {
+      from: senderId,
+      [dataKey]: signalData,
+    });
+  } catch (error) {
+    console.error(`[${eventName}] relay failed:`, error);
+  }
+}

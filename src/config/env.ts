@@ -1,0 +1,29 @@
+// src/config/env.ts
+// All environment-derived configuration in one place.
+
+function trimTrailingSlash(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+export const ENV = {
+  FASTAPI_URL: trimTrailingSlash(
+    process.env.FASTAPI_URL || "https://usanex-backendapps.onrender.com"
+  ),
+  FASTAPI_ME_ENDPOINT: "/api/auth/me",
+  FASTAPI_TIMEOUT_MS: 10_000,
+
+  FASTAPI_INTERNAL_PUSH_URL:
+    process.env.FASTAPI_INTERNAL_PUSH_URL || "",
+  FASTAPI_INTERNAL_PUSH_SECRET:
+    process.env.FASTAPI_INTERNAL_PUSH_SECRET || "",
+
+  JWT_SECRET: process.env.JWT_SECRET?.trim() || "",
+
+  REDIS_URL: process.env.REDIS_URL || "redis://127.0.0.1:6379",
+  DATABASE_URL: process.env.DATABASE_URL || "",
+
+  PORT: Number(process.env.PORT) || 3000,
+  NODE_ENV: process.env.NODE_ENV || "development",
+} as const;
+
+export const isProd = ENV.NODE_ENV === "production";
