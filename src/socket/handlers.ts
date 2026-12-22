@@ -1,5 +1,7 @@
+
 // src/socket/handlers.ts
 // Wires every socket event to its module function. Kept thin on purpose.
+
 import type { Namespace, Socket } from "socket.io";
 import type { SocketData } from "../auth/middleware.js";
 import { presence } from "../presence/presence.service.js";
@@ -38,14 +40,64 @@ export function attachSocketHandlers(nsp: Namespace) {
 
     console.log(`[chat] user ${user.username} (${user.id}) connected`);
 
+    // Join the user's room first.
     await socket.join(userRoom(user.id));
 
-    const becameOnline = await presence.add(user.id);
+    // ---------------------------------------------------------
+    // CALL EVENTS
+    // Register immediately so presence operations cannot block calls.
+    // ---------------------------------------------------------
+
+    socket.on("call:initiate", (p, ack) => {
+      void handleCallInitiate(nsp, user, p, ack);
+    });
+
+    socket.on("call:accept", (p, ack) => {
+      void handleCallAccept(nsp, user.id, p, ack);
+    });
+
+    socket.on("call:heartbeat", (p) => {
+      void handleCallHeartbeat(nsp, user.id, p);
+    });
+
+    socket.on("call:reject", (p) => {
+      void handleCallReject(nsp, user.id, p);
+    });
+
+    socket.on("call:end", (p) => {
+      void handleCallEnd(nsp, user.id, p);
+    });
+
+    socket.on("webrtc:offer", (p) => {
+      void relayCallSignal(nsp, user.id, p, "webrtc:offer", "offer");
+    });
+
+    socket.on("webrtc:answer", (p) => {
+      void relayCallSignal(nsp, user.id, p, "webrtc:answer", "answer");
+    });
+
+    socket.on("webrtc:ice-candidate", (p) => {
+      void relayCallSignal(
+        nsp,
+        user.id,
+        p,
+        "webrtc:ice-candidate",
+        "candidate"
+      );
+    });
+
+    // Notify client that socket handlers are registered.
     socket.emit("connected", { userId: user.id });
-    if (becameOnline) await broadcastPresence(nsp, user.id, true, null);
+
+    // ---------------------------------------------------------
+    // PRESENCE
+    // Run independently so Redis/DB delays do not block events.
+    // ---------------------------------------------------------
 
     const heartbeat = setInterval(() => {
-      presence.heartbeat(user.id).catch(() => {});
+      presence.heartbeat(user.id).catch((error) => {
+        console.warn("[presence] heartbeat failed:", error);
+      });
     }, 30_000);
 
     socket.on("ping", () => {
@@ -53,43 +105,37 @@ export function attachSocketHandlers(nsp: Namespace) {
       socket.emit("pong");
     });
 
-    // --- calls ---
-    socket.on("call:initiate", (p, ack) => {
-      void handleCallInitiate(nsp, user, p, ack);
-    });
-    socket.on("call:accept", (p, ack) => {
-      void handleCallAccept(nsp, user.id, p, ack);
-    });
-    socket.on("call:heartbeat", (p) => {
-      void handleCallHeartbeat(nsp, user.id, p);
-    });
-    socket.on("call:reject", (p) => {
-      void handleCallReject(nsp, user.id, p);
-    });
-    socket.on("call:end", (p) => {
-      void handleCallEnd(nsp, user.id, p);
-    });
-    socket.on("webrtc:offer", (p) => {
-      void relayCallSignal(nsp, user.id, p, "webrtc:offer", "offer");
-    });
-    socket.on("webrtc:answer", (p) => {
-      void relayCallSignal(nsp, user.id, p, "webrtc:answer", "answer");
-    });
-    socket.on("webrtc:ice-candidate", (p) => {
-      void relayCallSignal(nsp, user.id, p, "webrtc:ice-candidate", "candidate");
-    });
+    void (async () => {
+      try {
+        const becameOnline = await presence.add(user.id);
 
-    // --- chat ---
+        if (becameOnline) {
+          await broadcastPresence(nsp, user.id, true, null);
+        }
+      } catch (error) {
+        console.error(
+          `[presence] initialization failed for user ${user.id}:`,
+          error
+        );
+      }
+    })();
+
+    // ---------------------------------------------------------
+    // CHAT EVENTS
+    // ---------------------------------------------------------
+
     socket.on("chat:send", (payload, ack) => {
       handleSend(nsp, user, socket, payload)
         .then((r) => ack?.(r))
         .catch((err) => {
           console.error("[chat] send error:", err);
+
           socket.emit("chat:error", {
             client_message_id: payload?.clientMessageId,
             code: 500,
             message: "Message could not be processed.",
           });
+
           ack?.({ error: "server_error" });
         });
     });
@@ -127,7 +173,10 @@ export function attachSocketHandlers(nsp: Namespace) {
       );
     });
 
-    // --- reactions ---
+    // ---------------------------------------------------------
+    // REACTION EVENTS
+    // ---------------------------------------------------------
+
     socket.on("chat:reaction", (payload, ack) => {
       handleReaction(nsp, user, payload)
         .then((r) => ack?.(r))
@@ -136,6 +185,7 @@ export function attachSocketHandlers(nsp: Namespace) {
           ack?.({ error: "server_error" });
         });
     });
+
     socket.on("chat:reaction:delete", (payload, ack) => {
       handleReactionDelete(nsp, user, payload)
         .then((r) => ack?.(r))
@@ -144,6 +194,7 @@ export function attachSocketHandlers(nsp: Namespace) {
           ack?.({ error: "server_error" });
         });
     });
+
     socket.on("chat:reaction:notifications", (ack) => {
       getReactionNotifications(user.id)
         .then((items) => ack?.({ status: "ok", items }))
@@ -152,15 +203,23 @@ export function attachSocketHandlers(nsp: Namespace) {
           ack?.({ status: "error", items: [] });
         });
     });
+
     socket.on("chat:reaction:read", (payload) => {
-      markReactionNotificationRead(user.id, Number(payload?.notificationId)).catch(
-        (err) => console.warn("[chat] reaction notification read failed:", err)
+      markReactionNotificationRead(
+        user.id,
+        Number(payload?.notificationId)
+      ).catch((err) =>
+        console.warn("[chat] reaction notification read failed:", err)
       );
     });
 
-    // --- disconnect ---
+    // ---------------------------------------------------------
+    // DISCONNECT
+    // ---------------------------------------------------------
+
     socket.on("disconnect", async () => {
       clearInterval(heartbeat);
+
       console.log(`[chat] user ${user.username} (${user.id}) disconnected`);
 
       const wentOffline = await presence.remove(user.id);
@@ -171,20 +230,36 @@ export function attachSocketHandlers(nsp: Namespace) {
       const activePeer = Number(
         await redis.get(callUserKey(user.id)).catch(() => null)
       );
+
       if (activePeer > 0) {
-        const call = await terminateCall(nsp, user.id, activePeer, "cancelled").catch(
-          () => null
-        );
-        if (call) nsp.to(userRoom(activePeer)).emit("call:ended", { from: user.id });
+        const call = await terminateCall(
+          nsp,
+          user.id,
+          activePeer,
+          "cancelled"
+        ).catch(() => null);
+
+        if (call) {
+          nsp.to(userRoom(activePeer)).emit("call:ended", {
+            from: user.id,
+          });
+        }
       }
 
       typing.clearForUser(user.id, nsp);
 
       if (wentOffline) {
         const stillOnline = await presence.isOnline(user.id);
+
         if (!stillOnline) {
           const lastSeen = await presence.getLastSeen(user.id);
-          await broadcastPresence(nsp, user.id, false, lastSeen);
+
+          await broadcastPresence(
+            nsp,
+            user.id,
+            false,
+            lastSeen
+          );
         }
       }
     });
