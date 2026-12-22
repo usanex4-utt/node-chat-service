@@ -1,9 +1,15 @@
 // src/calls/call.signaling.ts
 import { randomUUID } from "node:crypto";
 import type { Namespace } from "socket.io";
+import type { AuthedUser } from "../auth/session.js";
+import { pushIncomingCallIfOffline } from "../push/push.service.js";
 import { redis, userRoom } from "../redis/index.js";
 import {
   CALL_HEARTBEAT_INTERVAL,
+  CALL_INITIATE_LIMIT,
+  CALL_INITIATE_WINDOW,
+  CALL_RING_TIMEOUT,
+  CALL_RING_KEY_TTL,
   CALL_SIGNAL_LIMIT,
   CALL_SIGNAL_WINDOW,
   CALL_STATE_TTL,
@@ -17,6 +23,102 @@ import { requireConnected } from "../chat/chat.history.js";
 import { refreshCall } from "./call.state.js";
 import { terminateCall } from "./call.history.js";
 import type { CallState } from "../chat/chat.types.js";
+
+export async function handleCallInitiate(
+  nsp: Namespace,
+  caller: AuthedUser,
+  payload: { to?: number; callType?: "audio" | "video" },
+  ack?: (result: any) => void
+) {
+  try {
+    const userId = Number(caller.id);
+    const peerId = Number(payload?.to);
+    const callType = payload?.callType === "video" ? "video" : payload?.callType === "audio" ? "audio" : null;
+
+    if (!Number.isSafeInteger(peerId) || peerId <= 0 || peerId === userId) {
+      ack?.({ error: "invalid_peer" });
+      return;
+    }
+    if (!callType) {
+      ack?.({ error: "invalid_call_type" });
+      return;
+    }
+    if (!(await requireConnected(userId, peerId))) {
+      ack?.({ error: "not_connected" });
+      return;
+    }
+    if (!(await rateLimit("call_initiate", userId, CALL_INITIATE_LIMIT, CALL_INITIATE_WINDOW))) {
+      ack?.({ error: "rate_limited" });
+      return;
+    }
+
+    const callId = randomUUID();
+    const startedAt = Date.now();
+    const call: CallState = {
+      callerId: userId,
+      calleeId: peerId,
+      callType,
+      status: "ringing",
+      callId,
+      startedAt,
+    };
+    const pairKey = callPairKey(userId, peerId);
+    const deadline = startedAt + CALL_RING_TIMEOUT * 1000;
+
+    const created = await redis.eval(
+      `
+      if redis.call("EXISTS", KEYS[1]) == 1
+        or redis.call("EXISTS", KEYS[2]) == 1
+        or redis.call("EXISTS", KEYS[3]) == 1 then
+        return 0
+      end
+      redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[4])
+      redis.call("SET", KEYS[2], ARGV[2], "EX", ARGV[4])
+      redis.call("SET", KEYS[3], ARGV[3], "EX", ARGV[4])
+      redis.call("ZADD", KEYS[4], ARGV[5], KEYS[3])
+      return 1
+      `,
+      4,
+      callUserKey(userId),
+      callUserKey(peerId),
+      pairKey,
+      CALL_TIMEOUTS_KEY,
+      String(userId),
+      String(peerId),
+      JSON.stringify(call),
+      String(CALL_RING_KEY_TTL),
+      String(deadline)
+    );
+
+    if (Number(created) !== 1) {
+      ack?.({ error: "user_busy" });
+      return;
+    }
+
+    nsp.to(userRoom(peerId)).emit("call:incoming", {
+      from: userId,
+      fromName: caller.name || caller.username || "USANEX user",
+      fromPhoto: caller.profile_photo ?? null,
+      callType,
+      callId,
+      ringTimeout: CALL_RING_TIMEOUT,
+    });
+
+    // FCM is best-effort and only needed when the callee is offline.
+    void pushIncomingCallIfOffline(caller, peerId, callType, callId).catch(
+      (error) => console.warn("[call] incoming push failed:", error)
+    );
+
+    ack?.({
+      status: "ringing",
+      callId,
+      ringTimeout: CALL_RING_TIMEOUT,
+    });
+  } catch (error) {
+    console.error("[call:initiate]", error);
+    ack?.({ error: "server_error" });
+  }
+}
 
 export async function handleCallAccept(
   nsp: Namespace,
