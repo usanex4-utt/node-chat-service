@@ -58,7 +58,7 @@ export async function pushIncomingCallIfOffline(
     {
       user_id: receiverId,
       title: `Incoming ${callType} call`,
-      body: ` ${caller.name || caller.username || "Someone"} is calling you`,
+      body: `${caller.name || caller.username || "Someone"} is calling you`,
       data: {
         type: "incoming_call",
         call_id: callId,
