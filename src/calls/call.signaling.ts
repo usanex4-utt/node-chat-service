@@ -83,8 +83,8 @@ export async function handleCallInitiate(
       callUserKey(peerId),
       pairKey,
       CALL_TIMEOUTS_KEY,
-      String(userId),
       String(peerId),
+      String(userId),
       JSON.stringify(call),
       String(CALL_RING_KEY_TTL),
       String(deadline)
