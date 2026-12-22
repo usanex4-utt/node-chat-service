@@ -1,4 +1,4 @@
-// src/db/index.ts
+
 import { Pool } from "pg";
 import { ENV } from "../config/env.js";
 
@@ -9,6 +9,7 @@ export const db = new Pool({
   connectionTimeoutMillis: 10_000,
 });
 
-db.on("error", (err) => {
-  console.error("[db] idle client error:", err);
+// Handle unexpected errors on idle PostgreSQL clients
+db.on("error", (err: Error) => {
+  console.error("[Database] Unexpected idle client error:", err);
 });
