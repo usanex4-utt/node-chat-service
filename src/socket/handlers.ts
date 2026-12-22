@@ -19,6 +19,7 @@ import {
 } from "../reactions/reaction.notifications.js";
 import {
   handleCallAccept,
+  handleCallInitiate,
   handleCallEnd,
   handleCallHeartbeat,
   handleCallReject,
@@ -53,6 +54,9 @@ export function attachSocketHandlers(nsp: Namespace) {
     });
 
     // --- calls ---
+    socket.on("call:initiate", (p, ack) => {
+      void handleCallInitiate(nsp, user, p, ack);
+    });
     socket.on("call:accept", (p, ack) => {
       void handleCallAccept(nsp, user.id, p, ack);
     });
