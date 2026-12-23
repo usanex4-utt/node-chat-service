@@ -69,7 +69,12 @@ export async function rateLimit(
     );
     return Number(result) === 1;
   } catch (error) {
-    console.error("[rate-limit] Redis unavailable:", error);
-    return false; // fail closed
+    console.error("[rate-limit] Redis unavailable:", {
+      action,
+      userId,
+      key,
+      error,
+    });
+    throw error;
   }
 }
