@@ -1,4 +1,4 @@
-
+﻿
 // src/socket/handlers.ts
 // Wires every socket event to its module function. Kept thin on purpose.
 
@@ -27,7 +27,7 @@ import {
   handleCallReject,
   relayCallSignal,
 } from "../calls/call.signaling.js";
-import { terminateCall } from "../calls/call.history.js";
+import { terminateCall, getCallHistory } from "../calls/call.history.js";
 import { callUserKey } from "../config/constants.js";
 import { redis } from "../redis/index.js";
 
@@ -67,6 +67,22 @@ export function attachSocketHandlers(nsp: Namespace) {
     socket.on("call:end", (p) => {
       void handleCallEnd(nsp, user.id, p);
     });
+
+    // CALL HISTORY
+    socket.on("call:history", async (payload = {}, ack) => {
+      try {
+        const items = await getCallHistory(user.id, payload?.limit);
+        ack?.({ status: "ok", items });
+      } catch (error) {
+        console.error("[call] history fetch failed:", error);
+        ack?.({
+          status: "error",
+          message: "Could not load call history.",
+          items: [],
+        });
+      }
+    });
+
 
     socket.on("webrtc:offer", (p) => {
       void relayCallSignal(nsp, user.id, p, "webrtc:offer", "offer");
@@ -265,3 +281,5 @@ export function attachSocketHandlers(nsp: Namespace) {
     });
   });
 }
+
+
