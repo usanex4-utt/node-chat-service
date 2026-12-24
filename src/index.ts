@@ -71,6 +71,53 @@ const timeoutWorker = registerChatNamespace(io);
 
 startRedisBridge(io);
 
+
+// ------------------------------------
+// SELF PING - Keep Render Service Awake
+// ------------------------------------
+
+const SELF_PING_INTERVAL_MS = 10 * 60 * 1000;
+
+let selfPingTimer: NodeJS.Timeout | undefined;
+
+const startSelfPing = (): void => {
+  const baseUrl = process.env.RENDER_EXTERNAL_URL;
+
+  if (!baseUrl) {
+    console.warn("[self-ping] RENDER_EXTERNAL_URL not configured");
+    return;
+  }
+
+  const healthUrl = `${baseUrl.replace(/\/$/, "")}/health`;
+
+  const ping = async (): Promise<void> => {
+    try {
+      const response = await fetch(healthUrl, {
+        signal: AbortSignal.timeout(20000),
+      });
+
+      if (!response.ok) {
+        console.error(`[self-ping] HTTP ${response.status}`);
+        return;
+      }
+
+      console.log("[self-ping] Node service is healthy");
+    } catch (error) {
+      console.error("[self-ping] Failed:", error);
+    }
+  };
+
+  void ping();
+
+  selfPingTimer = setInterval(() => {
+    void ping();
+  }, SELF_PING_INTERVAL_MS);
+
+  console.log("[self-ping] Started - every 10 minutes");
+};
+
+
+
 // ------------------------------------
 // 6. Graceful shutdown
 // ------------------------------------
@@ -83,6 +130,11 @@ const shutdown = (): void => {
   }
 
   isShuttingDown = true;
+
+  if (selfPingTimer) {
+  clearInterval(selfPingTimer);
+  selfPingTimer = undefined;
+}
 
   console.log("[server] shutting down...");
 
@@ -124,4 +176,6 @@ process.on("SIGINT", shutdown);
 server.listen(ENV.PORT, () => {
   console.log(`[server] listening on :${ENV.PORT}`);
   console.log(`[server] health endpoint: /health`);
+
+  startSelfPing();
 });
