@@ -2,7 +2,10 @@
 import { randomUUID } from "node:crypto";
 import type { Namespace } from "socket.io";
 import type { AuthedUser } from "../auth/session.js";
-import { pushIncomingCallIfOffline } from "../push/push.service.js";
+import {
+  pushCallCancelled,
+  pushIncomingCall,
+} from "../push/push.service.js";
 import { redis, userRoom } from "../redis/index.js";
 import {
   CALL_HEARTBEAT_INTERVAL,
@@ -61,6 +64,8 @@ export async function handleCallInitiate(
       status: "ringing",
       callId,
       startedAt,
+      callerName: caller.name || caller.username || "USANEX user",
+      callerPhoto: caller.profile_photo ?? null,
     };
     const pairKey = callPairKey(userId, peerId);
     const deadline = startedAt + CALL_RING_TIMEOUT * 1000;
@@ -104,8 +109,9 @@ export async function handleCallInitiate(
       ringTimeout: CALL_RING_TIMEOUT,
     });
 
-    // FCM is best-effort and only needed when the callee is offline.
-    void pushIncomingCallIfOffline(caller, peerId, callType, callId).catch(
+    // FCM is best-effort. Always sent: a locked phone can look "online" for a
+    // while after Android has stopped delivering socket events to the app.
+    void pushIncomingCall(caller, peerId, callType, callId).catch(
       (error) => console.warn("[call] incoming push failed:", error)
     );
 
@@ -184,6 +190,9 @@ export async function handleCallAccept(
       ack?.({ error: "invalid_call_state" });
       return;
     }
+
+    // Stop the ringing notification on the callee's other devices.
+    void pushCallCancelled(userId, acceptedCall.callId);
 
     nsp.to(userRoom(peerId)).emit("call:accepted", {
       from: userId,
@@ -302,5 +311,39 @@ export async function relayCallSignal(
     });
   } catch (error) {
     console.error(`[${eventName}] relay failed:`, error);
+  }
+}
+
+/**
+ * Re-deliver a still-ringing call to a callee that connected after
+ * `call:initiate` (app opened from the lock screen / push notification).
+ */
+export async function handleCallSync(
+  userId: number,
+  emit: (event: string, payload: unknown) => void
+) {
+  try {
+    const peerId = Number(await redis.get(callUserKey(userId)));
+    if (!Number.isSafeInteger(peerId) || peerId <= 0) return;
+
+    const raw = await redis.get(callPairKey(userId, peerId));
+    if (!raw) return;
+    const call = JSON.parse(raw) as CallState;
+    if (call.status !== "ringing" || Number(call.calleeId) !== userId) return;
+
+    const elapsed = (Date.now() - Number(call.startedAt)) / 1000;
+    const remaining = Math.floor(CALL_RING_TIMEOUT - elapsed);
+    if (remaining <= 0) return;
+
+    emit("call:incoming", {
+      from: Number(call.callerId),
+      fromName: call.callerName || "USANEX user",
+      fromPhoto: call.callerPhoto ?? null,
+      callType: call.callType,
+      callId: call.callId,
+      ringTimeout: remaining,
+    });
+  } catch (error) {
+    console.error("[call:sync]", error);
   }
 }

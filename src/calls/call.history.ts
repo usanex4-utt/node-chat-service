@@ -6,6 +6,7 @@ import { redis, keys, userRoom } from "../redis/index.js";
 import type { CallHistoryStatus, CallState } from "../chat/chat.types.js";
 import { clearCall, takeCall } from "./call.state.js";
 import { isValidId } from "../chat/chat.validation.js";
+import { pushCallCancelled } from "../push/push.service.js";
 
 export async function terminateCall(
   nsp: Namespace,
@@ -21,6 +22,11 @@ export async function terminateCall(
 
   const status: CallHistoryStatus =
     call.status === "accepted" ? "completed" : onRinging;
+
+  // Caller hung up / timed out / declined: stop the callee's ringing screen.
+  if (call.status !== "accepted") {
+    void pushCallCancelled(Number(call.calleeId), call.callId);
+  }
 
   await saveCallHistory(nsp, call, status);
   return call;

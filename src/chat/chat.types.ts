@@ -47,6 +47,8 @@ export interface CallState {
   calleeId: number;
   callType: "audio" | "video";
   status: "ringing" | "accepted" | "timing_out";
+  callerName?: string;
+  callerPhoto?: string | null;
   callId?: string;
   startedAt?: number;
   acceptedAt?: number;

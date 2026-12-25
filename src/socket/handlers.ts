@@ -25,10 +25,11 @@ import {
   handleCallEnd,
   handleCallHeartbeat,
   handleCallReject,
+  handleCallSync,
   relayCallSignal,
 } from "../calls/call.signaling.js";
 import { terminateCall, getCallHistory } from "../calls/call.history.js";
-import { callUserKey } from "../config/constants.js";
+import { callPairKey, callUserKey } from "../config/constants.js";
 import { redis } from "../redis/index.js";
 
 export function attachSocketHandlers(nsp: Namespace) {
@@ -50,6 +51,12 @@ export function attachSocketHandlers(nsp: Namespace) {
 
     socket.on("call:initiate", (p, ack) => {
       void handleCallInitiate(nsp, user, p, ack);
+    });
+
+    socket.on("call:sync", () => {
+      void handleCallSync(user.id, (event, payload) => {
+        socket.emit(event, payload);
+      });
     });
 
     socket.on("call:accept", (p, ack) => {
@@ -247,7 +254,22 @@ export function attachSocketHandlers(nsp: Namespace) {
         await redis.get(callUserKey(user.id)).catch(() => null)
       );
 
-      if (activePeer > 0) {
+      // A locked/backgrounded callee often loses its socket while still being
+      // rung through FCM, so a ringing call must survive the callee dropping.
+      const ringingForMe =
+        activePeer > 0 &&
+        (await redis
+          .get(callPairKey(user.id, activePeer))
+          .then((raw) => {
+            const state = raw ? JSON.parse(raw) : null;
+            return (
+              state?.status === "ringing" &&
+              Number(state.calleeId) === Number(user.id)
+            );
+          })
+          .catch(() => false));
+
+      if (activePeer > 0 && !ringingForMe) {
         const call = await terminateCall(
           nsp,
           user.id,

@@ -63,7 +63,7 @@ const io = new Server(server, {
 // 4. Register chat namespace
 // ------------------------------------
 
-const timeoutWorker = registerChatNamespace(io);
+const timeoutWorker = registerChatNamespace(io, app);
 
 // ------------------------------------
 // 5. Start Redis bridge
