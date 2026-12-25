@@ -34,26 +34,27 @@ pipeline {
             }
         }
 
-        stage('Install Dependencies') {
-            steps {
-                bat '''
-                    @echo off
+    stage('Install Dependencies') {
+    steps {
+        bat '''
+            @echo off
 
-                    if not exist package.json (
-                        echo ERROR: package.json missing.
-                        exit /b 1
-                    )
+            node --version
+            npm --version
 
-                    if not exist package-lock.json (
-                        echo ERROR: package-lock.json missing.
-                        exit /b 1
-                    )
+            if not exist package.json exit /b 1
+            if not exist package-lock.json exit /b 1
 
-                    call npm ci
-                    if errorlevel 1 exit /b 1
-                '''
-            }
-        }
+            call npm ci
+            if errorlevel 1 exit /b 1
+
+            node -e "require('esbuild').transformSync('const x=1',{loader:'js'}); console.log('esbuild OK')"
+            if errorlevel 1 exit /b 1
+
+            echo Dependencies installed successfully.
+        '''
+    }
+}
 
         stage('Build Node Service') {
             steps {
