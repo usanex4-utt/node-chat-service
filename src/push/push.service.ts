@@ -12,7 +12,10 @@ export async function pushIfOffline(
   mediaType: string | null | undefined,
   messageId: number
 ) {
-  if (await presence.isOnline(receiverId)) return;
+  // A locked or backgrounded phone still counts as online for a while, so
+  // Android is always pushed (the app stays silent if it is on screen).
+  // Web / iOS are only pushed when the user is offline.
+  const online = await presence.isOnline(receiverId);
   if (!ENV.FASTAPI_INTERNAL_PUSH_URL || !ENV.FASTAPI_INTERNAL_PUSH_SECRET) return;
 
   const body =
@@ -30,6 +33,7 @@ export async function pushIfOffline(
         message_id: String(messageId),
         sender_id: String(sender.id),
         sender_user_id: sender.user_id,
+        ...(online ? { android_only: "1" } : {}),
       },
     },
     {
