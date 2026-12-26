@@ -5,6 +5,7 @@ import { userRoom } from "../redis/index.js";
 import type { AuthedUser } from "../auth/session.js";
 import type { ChatHistoryPayload } from "./chat.types.js";
 import { presence } from "../presence/presence.service.js";
+import { refreshMediaUrls } from "./chat.media.js";
 
 export async function requireConnected(
   a: number,
@@ -46,8 +47,10 @@ export async function handleHistory(
     const limit = Math.min(Math.max(Number(payload?.limit) || 100, 1), 200);
     const offset = Math.min(Math.max(Number(payload?.offset) || 0, 0), 1_000_000);
 
+    // Take the newest page, then return it oldest-first as before.
     const { rows } = await db.query(
-      `SELECT id, sender_id, receiver_id, content, media_url, media_type,
+      `SELECT * FROM (
+       SELECT id, sender_id, receiver_id, content, media_url, media_type,
               reply_to_message_id, client_message_id, is_read, is_delivered,
               is_deleted, is_edited, created_at, updated_at,
               COALESCE(
@@ -71,10 +74,14 @@ export async function handleHistory(
        WHERE is_deleted = 0
          AND ((sender_id = $1 AND receiver_id = $2)
            OR (sender_id = $2 AND receiver_id = $1))
-       ORDER BY created_at ASC, id ASC
-       LIMIT $3 OFFSET $4`,
+       ORDER BY created_at DESC, id DESC
+       LIMIT $3 OFFSET $4
+       ) AS page
+       ORDER BY created_at ASC, id ASC`,
       [user.id, peerId, limit, offset]
     );
+
+    await refreshMediaUrls(rows);
 
     socket.emit("chat:history", {
       peerId,
