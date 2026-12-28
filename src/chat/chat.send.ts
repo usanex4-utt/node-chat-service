@@ -14,7 +14,7 @@ import {
   MAX_MESSAGE_LENGTH,
 } from "../config/constants.js";
 import type { AuthedUser } from "../auth/session.js";
-import { pushIfOffline } from "../push/push.service.js";
+import { pushNewMessage } from "../push/push.service.js";
 import { isValidId } from "../utils/validate.js";
 import type { ChatSendPayload, InsertedRow } from "./chat.types.js";
 import {
@@ -183,7 +183,7 @@ async function saveAndDeliver(
     .hincrby(keys.unread(receiverId), String(sender.id), 1)
     .catch(() => {});
 
-  pushIfOffline(sender, receiverId, content, mediaType, inserted.id).catch(
+  pushNewMessage(sender, receiverId, content, mediaType, inserted.id).catch(
     (error) => console.warn("[chat] push failed:", error)
   );
 

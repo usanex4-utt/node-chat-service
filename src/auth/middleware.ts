@@ -25,7 +25,7 @@ function extractToken(socket: Socket): string | undefined {
  *  1) session table/redis (FastAPI-issued session token)
  *  2) JWT / FastAPI /api/auth/me
  */
-async function resolveUser(token: string): Promise<AuthedUser | null> {
+export async function resolveUser(token: string): Promise<AuthedUser | null> {
   const viaSession = await validateSessionToken(token);
   if (viaSession) return viaSession;
 
