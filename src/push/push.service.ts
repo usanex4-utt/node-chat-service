@@ -1,20 +1,20 @@
 import { ENV } from "../config/env.js";
-import { presence } from "../presence/presence.service.js";
 import { declineToken } from "../calls/call.token.js";
 import type { AuthedUser } from "../auth/session.js";
 import { isPushConfigured, sendPush } from "./push.client.js";
 
-export async function pushIfOffline(
+/**
+ * Sent to every device, even when the receiver counts as online: a hidden
+ * browser tab or a locked phone still needs the notification. Each client
+ * stays silent while it is on screen.
+ */
+export async function pushNewMessage(
   sender: AuthedUser,
   receiverId: number,
   content: string,
   mediaType: string | null,
   messageId: number
 ): Promise<void> {
-  // A locked or backgrounded phone still counts as online for a while, so
-  // Android is always pushed (the app stays silent if it is on screen).
-  // Web / iOS are only pushed when the user is offline.
-  const online = await presence.isOnline(receiverId);
   if (!isPushConfigured()) return;
 
   const body =
@@ -29,18 +29,17 @@ export async function pushIfOffline(
       message_id: String(messageId),
       sender_id: String(sender.id),
       sender_user_id: sender.user_id,
-      ...(online ? { android_only: "1" } : {}),
+      url: chatUrl(sender),
     },
   });
 }
 
-export async function pushReactionIfOffline(
+export async function pushReaction(
   actor: AuthedUser,
   recipientId: number,
   messageId: number,
   emoji: string
 ): Promise<void> {
-  if (await presence.isOnline(recipientId)) return;
   if (!isPushConfigured()) return;
 
   await sendPush({
@@ -54,8 +53,13 @@ export async function pushReactionIfOffline(
       sender_user_id: actor.user_id,
       peer_id: String(actor.id),
       emoji,
+      url: chatUrl(actor),
     },
   });
+}
+
+function chatUrl(peer: AuthedUser): string {
+  return `${ENV.WEB_APP_URL}/chat/${encodeURIComponent(peer.user_id || peer.id)}`;
 }
 
 export async function pushIncomingCall(

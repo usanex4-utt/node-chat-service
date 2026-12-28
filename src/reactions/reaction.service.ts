@@ -5,7 +5,7 @@ import { userRoom } from "../redis/index.js";
 import type { AuthedUser } from "../auth/session.js";
 import { requireConnected } from "../chat/chat.access.js";
 import { isValidId, isValidPeer } from "../utils/validate.js";
-import { pushReactionIfOffline } from "../push/push.service.js";
+import { pushReaction } from "../push/push.service.js";
 
 export async function handleReaction(
   nsp: Namespace,
@@ -89,7 +89,7 @@ export async function handleReaction(
 
   if (notification) {
     nsp.to(userRoom(recipientId)).emit("chat:reaction:notification", notification);
-    pushReactionIfOffline(actor, recipientId, messageId, emoji).catch((err) =>
+    pushReaction(actor, recipientId, messageId, emoji).catch((err) =>
       console.warn("[chat] reaction push failed:", err)
     );
   }

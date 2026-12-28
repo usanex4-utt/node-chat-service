@@ -17,6 +17,11 @@ export const ENV = {
   FASTAPI_INTERNAL_PUSH_SECRET:
     process.env.FASTAPI_INTERNAL_PUSH_SECRET || "",
 
+  // Web app opened when a browser notification is clicked.
+  WEB_APP_URL: trimTrailingSlash(
+    process.env.WEB_APP_URL || "https://uxanexapps.vercel.app"
+  ),
+
   JWT_SECRET: process.env.JWT_SECRET?.trim() || "",
 
   // Optional: lets chat history hand out fresh links for chat media.
