@@ -9,6 +9,7 @@ import {
 } from "../calls/call.lifecycle.js";
 import { relayCallSignal } from "../calls/call.relay.js";
 import { getCallHistory } from "../calls/call.history.js";
+import { registerGroupEvents } from "../calls/group.js";
 import { toAck } from "../utils/ack.js";
 
 const SIGNALS = [
@@ -22,6 +23,7 @@ export function registerCallEvents(
   socket: Socket,
   user: AuthedUser
 ): void {
+  registerGroupEvents(nsp, socket, user);
   socket.on("call:initiate", (p, ack) => {
     void handleCallInitiate(nsp, user, p, toAck(ack));
   });
