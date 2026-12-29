@@ -36,6 +36,7 @@ export async function handleEdit(
      SET content = $1, is_edited = 1, updated_at = NOW()
      WHERE id = $2 AND sender_id = $3 AND receiver_id = $4
        AND is_deleted = 0 AND media_url IS NULL
+       AND content NOT LIKE '{"type":"call_event"%'
      RETURNING id, sender_id, receiver_id, content, media_url, media_type,
        reply_to_message_id, is_read, is_delivered, is_deleted, is_edited,
        created_at, updated_at`,

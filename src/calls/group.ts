@@ -31,11 +31,36 @@ export function registerGroupEvents(nsp: Namespace, socket: Socket, user: Authed
       const type = p.type === "video" ? "video" : "audio";
       rooms.set(roomId, { type, allowed: new Set([user.id, ...ok]), members: new Map() });
       setTimeout(() => !rooms.get(roomId)?.members.size && rooms.delete(roomId), 60_000);
-      for (const id of ok) nsp.to(userRoom(id)).emit("group:incoming", { roomId, type, fromName: user.name });
-      ack?.({ roomId });
+      const upgradeFrom = Number(p.upgradeFrom);
+      for (const id of ok)
+        nsp.to(userRoom(id)).emit("group:incoming", { roomId, type, fromId: user.id, fromName: user.name, upgrade: id === upgradeFrom });
+      ack?.({ roomId, upgrade: ok.includes(upgradeFrom) });
     } catch (error) {
       console.error("[group:create]", error);
       ack?.({ error: "Could not start group call" });
+    }
+  });
+
+  // Any member can add more contacts to a running call.
+  socket.on("group:invite", async (p, ack) => {
+    try {
+      const roomId = p?.roomId;
+      const room = rooms.get(roomId);
+      if (room?.members.get(user.id)?.socketId !== socket.id) return ack?.({ error: "Call ended" });
+      const ids = [...new Set<number>((p?.ids ?? []).map(Number))]
+        .filter((id) => Number.isSafeInteger(id) && id > 0 && id !== user.id && !room.members.has(id))
+        .slice(0, MAX - room.members.size);
+      const ok: number[] = [];
+      for (const id of ids) if (await requireConnected(user.id, id)) ok.push(id);
+      if (!ok.length) return ack?.({ error: "No contacts selected" });
+      for (const id of ok) {
+        room.allowed.add(id);
+        nsp.to(userRoom(id)).emit("group:incoming", { roomId, type: room.type, fromId: user.id, fromName: user.name });
+      }
+      ack?.({ ok: true });
+    } catch (error) {
+      console.error("[group:invite]", error);
+      ack?.({ error: "Could not add people" });
     }
   });
 
