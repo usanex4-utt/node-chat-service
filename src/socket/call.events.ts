@@ -5,6 +5,7 @@ import {
   handleCallEnd,
   handleCallHeartbeat,
   handleCallReject,
+  handleCallRinging,
   handleCallSync,
 } from "../calls/call.lifecycle.js";
 import { relayCallSignal } from "../calls/call.relay.js";
@@ -37,6 +38,9 @@ export function registerCallEvents(
   });
   socket.on("call:heartbeat", (p) => {
     void handleCallHeartbeat(nsp, user.id, p);
+  });
+  socket.on("call:ringing", (p) => {
+    void handleCallRinging(nsp, user.id, p);
   });
   socket.on("call:reject", (p) => {
     void handleCallReject(nsp, user.id, p);

@@ -107,6 +107,25 @@ export async function handleCallSync(
   }
 }
 
+/** The callee's device got the call: the caller can switch Calling -> Ringing. */
+export async function handleCallRinging(
+  nsp: Namespace,
+  userId: number,
+  payload: { to?: number }
+): Promise<void> {
+  try {
+    const peerId = Number(payload?.to);
+    if (!isValidPeer(peerId, userId)) return;
+
+    const call = await readCall(userId, peerId);
+    if (!isRingingFor(call, userId)) return;
+
+    nsp.to(userRoom(peerId)).emit("call:ringing", { from: userId });
+  } catch (error) {
+    console.error("[call:ringing]", error);
+  }
+}
+
 /** Ends the user's active call once their last socket has gone. */
 export async function endCallOnDisconnect(
   nsp: Namespace,

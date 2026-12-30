@@ -97,6 +97,37 @@ export async function pushIncomingCall(
   });
 }
 
+/**
+ * Rings an invited person whose app is closed or in the background. Reuses the
+ * native incoming-call notification, with the room id as the call id.
+ */
+export async function pushGroupInvite(
+  caller: AuthedUser,
+  receiverId: number,
+  callType: "audio" | "video",
+  roomId: string
+): Promise<void> {
+  if (!isPushConfigured()) return;
+
+  const name = caller.name || caller.username || "USANEX user";
+
+  await sendPush({
+    user_id: receiverId,
+    title: `Incoming group ${callType} call`,
+    body: `${name} is calling you`,
+    data: {
+      type: "incoming_call",
+      android_only: "true",
+      call_id: roomId,
+      call_type: callType,
+      caller_id: String(caller.id),
+      caller_name: `${name} (group)`,
+      caller_photo: caller.profile_photo ?? "",
+      callee_id: String(receiverId),
+    },
+  });
+}
+
 export async function pushCallCancelled(
   receiverId: number,
   callId: string | undefined
